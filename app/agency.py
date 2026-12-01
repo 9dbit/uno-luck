@@ -130,7 +130,7 @@ def launch(request: Request, response: Response, payload: LaunchInput):
         secure = request.url.scheme == 'https' or request.headers.get('x-forwarded-proto', '').split(',')[0] == 'https'
         response.set_cookie(COOKIE, cookie, secure=secure, httponly=True, samesite='strict', max_age=86400, path='/')
         response.headers['Cache-Control'] = 'no-store'
-        return {'ok': True, 'mode': os.getenv('AGENCY_ENVIRONMENT','sandbox'), 'wallet': 'soft-tech'}
+        return {'ok': True, 'mode': os.getenv('AGENCY_ENVIRONMENT','sandbox'), 'wallet': 'soft-tech', 'session_id': s['session_id'], **display_fields(s, 'uno-luck')}
     except AgencyWalletError as exc:
         raise HTTPException(exc.status if exc.status < 500 else 503, 'Launch ditolak wallet. Buka kembali game dari website agen.') from None
     finally:
@@ -146,6 +146,8 @@ def session(db, request):
     if not row or not row['session_json']:
         raise HTTPException(401, 'Sesi agen tidak tersedia. Buka kembali dari website agen.')
     s = json.loads(row['session_json'])
+    if s.get('v2_session_kind') == 'operator-sandbox' and request.headers.get('x-xdplay-session') != s.get('session_id'):
+        raise HTTPException(409, 'XDPLAY_SESSION_MISMATCH')
     validate_redeemed(s, 'uno-luck', os.environ['UNO_AGENCY_DB_PATH'])
     display_fields(s, 'uno-luck')
     return s, s['tenant_id'] + ':' + s['player_id']

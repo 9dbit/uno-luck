@@ -1,8 +1,9 @@
 "use strict";
 (() => {
- const original=window.fetch.bind(window),pendingKey='softtech_uno_launch';
+ const original=window.fetch.bind(window),pendingKey='softtech_uno_launch',sessionKey='xdplay:uno-luck:session-id';
+ let sessionId=sessionStorage.getItem(sessionKey)||'';sessionStorage.removeItem(pendingKey);
  const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('softtech_launch');
- if(launch){sessionStorage.setItem(pendingKey,launch);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
+ if(launch){sessionId='';sessionStorage.removeItem(sessionKey);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
  let phase=1,roundId=null,display=null,bindDisplay=null;
 
  let walletFitInstalled=false,walletFitQueued=false;
@@ -46,9 +47,9 @@
   }catch(error){blockDisplay(error);}
  }
  const ready=(async()=>{
-  const token=sessionStorage.getItem(pendingKey);
-  if(token){const r=await original('/api/agency/launch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-UNO-Client':'spin-ui'},body:JSON.stringify({token})});if(!r.ok)throw Error('Open this game from Soft Tech or your operator.');sessionStorage.removeItem(pendingKey);}
-  const r=await original('/api/agency/context',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Provider session missing. Relaunch from Soft Tech.');
+  const token=launch;
+  if(token){const r=await original('/api/agency/launch',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-UNO-Client':'spin-ui'},body:JSON.stringify({token})});if(!r.ok)throw Error('Open this game from Soft Tech or your operator.');const d=await r.json();if(typeof d.session_id!=='string'||!d.session_id)throw Error('Invalid launch session');sessionId=d.session_id;sessionStorage.setItem(sessionKey,sessionId);}
+  const r=await original('/api/agency/context',{credentials:'same-origin',cache:'no-store',headers:sessionId?{'X-XDPLAY-Session':sessionId}:{}});if(!r.ok)throw Error('Provider session missing. Relaunch from Soft Tech.');
   const d=await r.json();await bindEnvelope(d);const url=d.navigation?.home_url;
   if(url){const a=document.createElement('a');a.href=url;a.textContent='Back to operator';a.rel='noopener';a.setAttribute('aria-label','Return to operator');a.className='provider-return';document.body.append(a);}
  })();
@@ -59,7 +60,8 @@
   try{await ready;}catch(e){return new Response(JSON.stringify({detail:e.message}),{status:401,headers:{'Content-Type':'application/json'}});}
   if(window.XDPlayDisplayBlocked)return new Response(JSON.stringify({detail:'Display session invalid. Relaunch from your operator.'}),{status:409,headers:{'Content-Type':'application/json'}});
   if(display){try{display.render('0');}catch(error){blockDisplay(error);}}
-  const target=path.replace('/api/orbit','/api/agency'),options={...init};
+  const target=path.replace('/api/orbit','/api/agency'),options={...init,headers:new Headers(init.headers||{})};
+  if(sessionId)options.headers.set('X-XDPLAY-Session',sessionId);
   if(target.endsWith('/pick')){
    const p=JSON.parse(init.body||'{}');let saved;try{saved=JSON.parse(localStorage.getItem('uno_orbit_pending_v08')||'null');}catch{}
    const expected=saved?.id===p.request_id?saved.expected:phase;
