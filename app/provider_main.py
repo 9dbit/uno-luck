@@ -66,7 +66,7 @@ def context(request:Request):
     db=agency.db_open()
     try:
         s,_=agency.session(db,request)
-        return {'navigation':s.get('navigation'), 'expires_at':s.get('expires_at')}
+        return {**agency.display_fields(s, 'uno-luck'), 'navigation':s.get('navigation'), 'expires_at':s.get('expires_at')}
     finally: db.close()
 @app.api_route('/api/spin/{rest:path}',methods=['GET','POST','PATCH'])
 async def blocked(rest:str): return JSONResponse({'detail':'Managed by Soft Tech provider; no local balance mutation.'},status_code=403)

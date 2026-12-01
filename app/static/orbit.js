@@ -1,7 +1,7 @@
 'use strict';
 /* UNO LUCK v1.1: server-picked three cards, one GPU wheel with independent transparent card assets. */
 const $ = id => document.getElementById(id);
-const idMoney = n => new Intl.NumberFormat('id-ID').format(n);
+const idMoney = n => window.XDPlayDisplay ? window.XDPlayDisplay.formatMajor(n) : new Intl.NumberFormat('id-ID').format(n);
 const COLORS = ['red','blue','yellow','green'];
 const FACES = ['0','1','2','3','4','5','6','7','8','9','SKIP','REVERSE','+2'];
 const STAKES = [10,25,50,100,250];
@@ -58,7 +58,7 @@ function paintRound(round,preview=false,animateMetrics=false){
   const stake=round?.stake ?? STAKES[stakeIndex];
   const payout=round?.complete?round.payout:null;
   const delta=round?.complete?round.delta:null;
-  if(window.UNOLuckMotion) window.UNOLuckMotion.numbers({stake,payout,delta,animate:animateMetrics});
+  if(window.UNOLuckMotion && !window.XDPlayDisplay) window.UNOLuckMotion.numbers({stake,payout,delta,animate:animateMetrics});
   else {
     $('last-stake').textContent=idMoney(stake);
     $('last-payout').textContent=payout===null?'—':idMoney(payout);
@@ -77,16 +77,17 @@ function renderProgress(picked){
 }
 function syncAccount(a){
   if(!a)return;account=a;
-  if(window.UNOLuckMotion)window.UNOLuckMotion.balance(a.balance,true);
-  else $('wallet-balance').textContent=idMoney(a.balance);
+  const balanceText=window.XDPlayDisplay?window.XDPlayDisplay.format(a.balance_minor):idMoney(a.balance);
+  if(window.UNOLuckMotion && !window.XDPlayDisplay)window.UNOLuckMotion.balance(a.balance,true);
+  else $('wallet-balance').textContent=balanceText;
   $('gift-btn').disabled=!a.daily_available&&!a.refill_available;
   $('gift-btn').title='Gift · hadiah harian dan refill';
-  const total=$('coin-total');if(total)total.textContent=idMoney(a.balance);
+  const total=$('coin-total');if(total)total.textContent=balanceText;
   updateButtons();
 }
 function updateButtons(){
   const stake=currentRound?.stake ?? STAKES[stakeIndex];
-  $('spin-btn').disabled=isSpinning||isAuto||!account||(!currentRound && account.balance<stake);
+  $('spin-btn').disabled=window.XDPlayDisplayBlocked||isSpinning||isAuto||!account||(!currentRound && account.balance<stake);
   $('turbo-btn').disabled=isSpinning;
   $('turbo-btn').setAttribute('aria-pressed',String(isTurbo));
   $('auto-btn').setAttribute('aria-pressed',String(isAuto));
@@ -242,7 +243,7 @@ async function showWallet(){
   const area=modal('Coin');$('modal').classList.add('coin-modal');
   const summary=document.createElement('div');summary.className='coin-summary';
   paragraph(summary,'Total Coin');
-  const total=document.createElement('strong');total.id='coin-total';total.textContent=idMoney(account?.balance||0);
+  const total=document.createElement('strong');total.id='coin-total';total.textContent=window.XDPlayDisplay?window.XDPlayDisplay.format(account?.balance_minor??'0'):idMoney(account?.balance||0);
   total.setAttribute('aria-live','polite');summary.append(total);
   const title=document.createElement('h3');title.textContent='History Bet';
   const history=document.createElement('div');history.className='coin-history';history.tabIndex=0;

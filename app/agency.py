@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StrictInt
 from .agency_wallet import AgencyWallet, AgencyWalletError
+from .xdplay_display import display_fields
 from .native_locks import operation_lock, active_lock_count
 from .native_observability import (phase as phase_span, phase_call, measured, measured_lock,
     begin_immediate, commit_db, execute_write, close_db, classify_operation,
@@ -124,6 +125,7 @@ def launch(request: Request, response: Response, payload: LaunchInput):
         validate_redeemed(s, 'uno-luck', os.environ['UNO_AGENCY_DB_PATH'])
         if s.get('game') != 'uno-luck' or type(s.get('coin_scale')) is not int or not 0 <= s['coin_scale'] <= 8:
             raise HTTPException(409, 'UNO provider requires uno-luck and supported currency precision')
+        display_fields(s, 'uno-luck')
         db.execute('UPDATE agency_launches SET session_json=? WHERE token_hash=?', (json.dumps(s), token_hash))
         secure = request.url.scheme == 'https' or request.headers.get('x-forwarded-proto', '').split(',')[0] == 'https'
         response.set_cookie(COOKIE, cookie, secure=secure, httponly=True, samesite='strict', max_age=86400, path='/')
@@ -145,6 +147,7 @@ def session(db, request):
         raise HTTPException(401, 'Sesi agen tidak tersedia. Buka kembali dari website agen.')
     s = json.loads(row['session_json'])
     validate_redeemed(s, 'uno-luck', os.environ['UNO_AGENCY_DB_PATH'])
+    display_fields(s, 'uno-luck')
     return s, s['tenant_id'] + ':' + s['player_id']
 
 def row_get(db, rid):
@@ -203,7 +206,10 @@ def snapshot(db, s, actor):
         raise HTTPException(503, 'Saldo pusat belum tersedia. Coba kembali tanpa mengulangi ronde baru.') from None
     with phase_span('history_read'):
         count = db.execute("SELECT count(*) n,sum(CASE WHEN payout>0 THEN 1 ELSE 0 END) wins FROM agency_rounds WHERE actor=? AND state='settled'", (actor,)).fetchone()
-    return {'id': sha(actor), 'name': 'Player Soft Tech', 'balance': int(balance['balance']) / (10**s['coin_scale']), 'reserved': int(balance['reserved']) / (10**s['coin_scale']),
+    # Display identity/config stay pinned to the stored authenticated session.
+    # A later wallet-status payload supplies balances, never replacement display metadata.
+    return {**display_fields(s, 'uno-luck'), 'balance_minor': str(balance['balance']), 'reserved_minor': str(balance['reserved']),
+            'id': sha(actor), 'name': 'Player Soft Tech', 'balance': int(balance['balance']) / (10**s['coin_scale']), 'reserved': int(balance['reserved']) / (10**s['coin_scale']),
             'spins': count['n'], 'wins': count['wins'] or 0, 'level': 1, 'daily_available': False, 'refill_available': False,
             'wallet': 'soft-tech', 'simulation': True}
 

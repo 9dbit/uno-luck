@@ -81,9 +81,9 @@
       matchedPattern.textContent=preview?'':String(result.tier?.rule||'');
       matchedPattern.hidden=preview||!matchedPattern.textContent;
     }
-    const fmt=n=>new Intl.NumberFormat('id-ID').format(n);
+    const fmt=n=>window.XDPlayDisplay?window.XDPlayDisplay.formatMajor(n):new Intl.NumberFormat('id-ID').format(n);
     $('celebration-amount').textContent=preview?`${cfg.multiplier}× · PREVIEW TANPA HADIAH`:
-      `PAYOUT ${fmt(result.payout)} koin · WIN ${result.delta>=0?'+':''}${fmt(result.delta)}`;
+      `PAYOUT ${fmt(result.payout)}${window.XDPlayDisplay?'':' koin'} · WIN ${result.delta>=0?'+':''}${fmt(result.delta)}`;
     $('celebration-preview').hidden=!preview;
     overlay.hidden=false;
     overlay.classList.remove('shown');

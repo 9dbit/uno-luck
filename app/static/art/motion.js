@@ -118,7 +118,7 @@
       const el = $(id);
       const anim = el && running.get(el);
       if (anim) cancelAnimationFrame(anim);
-      if (el && valueState.has(el)) {
+      if (el && valueState.has(el) && !window.XDPlayDisplay) {
         const n = valueState.get(el);
         el.textContent = `${id === 'last-delta' && n > 0 ? '+' : ''}${format(n)}`;
       }
