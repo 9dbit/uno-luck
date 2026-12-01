@@ -23,3 +23,7 @@ The proof records actual CI HEAD, truthful source dirtiness before and after gen
 Only a successful retrieved browser proof qualifies this gate. Unit results or an unexecuted workflow do not imply browser success. These sources were reconstructed from their pinned provider baseline after a transient workspace replacement and revalidated; no claim of byte identity to the lost temporary review manifest is made.
 
 No public deployment, live callback-key change, production qualification, commercial-invoice eligibility, or real-wallet test is included.
+
+### Currency width and stable captures
+
+The V2-only wallet pill reserves the plus control and measures the exact displayed string after value, font and responsive size changes. It scales text only when necessary, preserves the full accessible title, and leaves the legacy layout intact. Browser checks assert actual text bounds for desktop/mobile initial, settled and reloaded balances, including positive winning payouts. Celebration screenshots wait for full overlay opacity and completed art animation. Original PNGs remain in the artifact; compact JPEG previews are emitted in chunked logs for review when the transient executor is unavailable.

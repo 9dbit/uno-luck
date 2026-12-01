@@ -4,11 +4,45 @@
  const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('softtech_launch');
  if(launch){sessionStorage.setItem(pendingKey,launch);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
  let phase=1,roundId=null,display=null,bindDisplay=null;
+
+ let walletFitInstalled=false,walletFitQueued=false;
+ function fitWalletBalance(){
+  if(!display)return;
+  const balance=document.getElementById('wallet-balance'),readout=balance?.parentElement,plus=document.querySelector('#wallet-open .chip-plus');
+  if(!balance||!readout||!plus)return;
+  balance.title=balance.textContent;
+  balance.style.removeProperty('font-size');
+  const baseFont=parseFloat(window.getComputedStyle(balance).fontSize),box=readout.getBoundingClientRect();
+  const available=Math.min(box.width-2,plus.getBoundingClientRect().left-box.left-4);
+  if(!Number.isFinite(baseFont)||baseFont<=0||available<=0)return;
+  const range=document.createRange();range.selectNodeContents(balance);
+  const width=range.getBoundingClientRect().width;
+  if(width>available)balance.style.setProperty('font-size',Math.max(1,Math.floor(baseFont*available/width*.98*10)/10)+'px','important');
+ }
+ function scheduleWalletFit(){
+  if(walletFitQueued)return;
+  walletFitQueued=true;requestAnimationFrame(()=>{walletFitQueued=false;fitWalletBalance();});
+ }
+ function enableWalletFit(){
+  if(walletFitInstalled)return;
+  const balance=document.getElementById('wallet-balance'),pill=document.getElementById('wallet-open');
+  if(!balance||!pill)return;
+  walletFitInstalled=true;document.documentElement.classList.add('xdplay-v2-display');
+  new MutationObserver(scheduleWalletFit).observe(balance,{childList:true,subtree:true,characterData:true});
+  if(typeof ResizeObserver==='function'){
+   const observer=new ResizeObserver(scheduleWalletFit);observer.observe(pill);observer.observe(balance.parentElement);
+  }
+  window.addEventListener('resize',scheduleWalletFit);
+  window.addEventListener('uno:boot-finished',scheduleWalletFit);
+  document.fonts?.ready.then(scheduleWalletFit);
+  document.fonts?.addEventListener('loadingdone',scheduleWalletFit);
+  scheduleWalletFit();
+ }
  const blockDisplay=error=>{window.XDPlayDisplayBlocked=true;document.querySelectorAll('#spin-btn,#auto-btn').forEach(x=>x.disabled=true);throw error;};
  async function bindEnvelope(envelope){
   try{
    if(!bindDisplay && Object.hasOwn(envelope,'xdplay_display_session'))bindDisplay=(await import('/assets/xdplay-sdk/native-display.mjs')).bindNativeDisplay;
-   if(bindDisplay){display=bindDisplay(envelope,'uno-luck',display);window.XDPlayDisplay=display;}
+   if(bindDisplay){display=bindDisplay(envelope,'uno-luck',display);window.XDPlayDisplay=display;if(display)enableWalletFit();}
   }catch(error){blockDisplay(error);}
  }
  const ready=(async()=>{
@@ -35,5 +69,5 @@
   if(response.ok){const d=await response.clone().json();if(d.account)await bindEnvelope(d.account);if(d.round&&!d.round.complete){phase=d.round.picked+1;roundId=d.round.id;}else{phase=1;roundId=null;}}
   return response;
  };
- const style=document.createElement('link');style.rel='stylesheet';style.href='/assets/provider.css';document.head.append(style);
+ const style=document.createElement('link');style.rel='stylesheet';style.href='/assets/provider.css';style.addEventListener('load',scheduleWalletFit);document.head.append(style);
 })();

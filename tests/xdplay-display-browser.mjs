@@ -31,8 +31,27 @@ async function fixture(mode){
 async function stop(child){if(child.exitCode!==null)return;child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4000)]);if(child.exitCode===null)child.kill('SIGKILL');}
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
 const results=[];
+async function capture(page,name){
+ await page.screenshot({path:fileURLToPath(new URL(name+'.png',out)),fullPage:true});
+ const preview=await page.screenshot({path:fileURLToPath(new URL(name+'-preview.jpg',out)),type:'jpeg',quality:68,fullPage:true});
+ const encoded=preview.toString('base64'),size=6000,chunks=Math.ceil(encoded.length/size);
+ console.log('XDPLAY_SCREENSHOT_META '+JSON.stringify({name,mime_type:'image/jpeg',sha256:createHash('sha256').update(preview).digest('hex'),bytes:preview.length,chunks}));
+ for(let index=0;index<chunks;index++)console.log('XDPLAY_SCREENSHOT_CHUNK '+name+' '+index+' '+encoded.slice(index*size,(index+1)*size));
+}
+async function assertWalletFits(page){
+ await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ const bounds=await page.evaluate(()=>{
+  const value=document.querySelector('#wallet-balance'),pill=document.querySelector('#wallet-open'),plus=pill.querySelector('.chip-plus');
+  const range=document.createRange();range.selectNodeContents(value);
+  const text=range.getBoundingClientRect(),container=pill.getBoundingClientRect(),button=plus.getBoundingClientRect();
+  return {text:{left:text.left,right:text.right,top:text.top,bottom:text.bottom,width:text.width},pill:{left:container.left,right:container.right,top:container.top,bottom:container.bottom},plusLeft:button.left,fullText:value.textContent};
+ });
+ assert.ok(bounds.text.width>0,'Wallet currency text must be visible');
+ assert.ok(bounds.text.left>=bounds.pill.left+3&&bounds.text.right<=bounds.plusLeft-3,'Exact wallet amount must fit before plus control: '+JSON.stringify(bounds));
+ assert.ok(bounds.text.top>=bounds.pill.top&&bounds.text.bottom<=bounds.pill.bottom,'Wallet currency text must fit vertically: '+JSON.stringify(bounds));
+}
 const cases=[['desktop-v2','v2',{width:1440,height:1000}],['mobile-v2','v2',{width:390,height:844}],
- ...(cfg.game==='uno-luck'?[['winning-v2','win',{width:1440,height:1000}]]:[]),
+ ...(cfg.game==='uno-luck'?[['winning-v2','win',{width:1440,height:1000}],['mobile-winning-v2','win',{width:390,height:844}]]:[]),
  ...(cfg.game==='skygate-5000'?[['symbol-v2','symbol',{width:1440,height:1000}]]:[]),
  ['desktop-legacy','legacy',{width:1440,height:1000}],['malformed-v2','malformed',{width:390,height:844}]];
 try{
@@ -54,8 +73,8 @@ try{
     await page.locator(cfg.boot).click();await page.locator(cfg.overlay).waitFor({state:'hidden',timeout:60000});
     await page.waitForFunction(selector=>!document.querySelector(selector).disabled,cfg.spin);
     const balance=await page.locator(cfg.balance).innerText(),stake=await page.locator(cfg.stake).innerText();
-    if(isV2){assert.equal(balance,symbol+' 1.000.000');assert.equal(stake,symbol+' '+cfg.displayStake);}
-    else{assert.doesNotMatch(balance,/Rp/);assert.equal(await page.evaluate(()=>Boolean(window.XDPlayDisplay)),false);}
+    if(isV2){assert.equal(balance,symbol+' 1.000.000');assert.equal(stake,symbol+' '+cfg.displayStake);await assertWalletFits(page);}
+    else{assert.doesNotMatch(balance,/Rp/);assert.equal(await page.evaluate(()=>Boolean(window.XDPlayDisplay)),false);assert.equal(await page.locator('#wallet-open .coin').isVisible(),true);}
     if(isV2&&cfg.game==='skygate-5000'){
      assert.equal(await page.locator('#anteFeature').isDisabled(),true);
      await page.evaluate(()=>document.querySelector('#anteFeature').click());
@@ -67,7 +86,12 @@ try{
      assert.equal(response.status(),200,await response.text());
      if(mode==='win'&&phase===2){
       await page.waitForFunction(()=>document.querySelector('#celebration-amount').textContent==='PAYOUT Rp 5.000 · WIN +Rp 2.500');
-      await page.screenshot({path:fileURLToPath(new URL('winning-celebration.png',out)),fullPage:true});
+      await page.waitForFunction(()=>{
+       const overlay=document.querySelector('#celebration-overlay'),art=overlay?.querySelector('.celebration-art');
+       return overlay?.classList.contains('shown')&&Number(getComputedStyle(overlay).opacity)>=.99&&
+        (!art||art.getAnimations().every(animation=>animation.playState==='finished'));
+      });
+      await capture(page,name==='winning-v2'?'winning-celebration':'mobile-winning-celebration');
       await page.locator('#celebration-continue').click();
      }
      await page.waitForFunction(selector=>!document.querySelector(selector).disabled,cfg.spin);
@@ -79,6 +103,7 @@ try{
     if(isV2){
      const expected=await page.evaluate(proof=>({balance:window.XDPlayDisplay.format(proof.balance_minor),win:window.XDPlayDisplay.format(proof.calls[1].payout)}),proof);
      assert.equal(await page.locator(cfg.balance).innerText(),expected.balance);assert.equal(await page.locator(cfg.win).innerText(),expected.win);
+     await assertWalletFits(page);
      const stored=await page.evaluate(()=>window.XDPlayDisplay.snapshot);
      assert.equal(stored.game_id,cfg.game);assert.equal(stored.operator_id,'op_v2test_native');assert.equal(stored.currency_display.version,1);
      if(mode==='symbol'){
@@ -89,13 +114,14 @@ try{
      await page.reload();await page.waitForFunction(()=>Boolean(window.XDPlayDisplay));
      await page.locator(cfg.boot).click();await page.locator(cfg.overlay).waitFor({state:'hidden',timeout:60000});
      await page.waitForFunction(({selector,text})=>document.querySelector(selector).textContent===text,{selector:cfg.balance,text:expected.balance});
+     await assertWalletFits(page);
     }
     assert.deepEqual(errors,[],name+' page errors');
     results.push({name,original_stake_minor:proof.calls[0].stake,settled_payout_minor:proof.calls[1].payout,balance_minor:proof.balance_minor,
      settled_rounds:1,source:'actual native HTTP + SQLite + engine; synthetic wallet fixture',outcome_source:proof.outcome_source||'actual native engine outcome'});
    }
-   await page.screenshot({path:fileURLToPath(new URL(name+'.png',out)),fullPage:true});
-  }catch(error){await page.screenshot({path:fileURLToPath(new URL(name+'-failure.png',out)),fullPage:true});throw Error(cfg.game+' '+name+': '+error.message+'\n'+server.logs());}
+   await capture(page,name);
+  }catch(error){await capture(page,name+'-failure');throw Error(cfg.game+' '+name+': '+error.message+'\n'+server.logs());}
   finally{await page.close();await stop(server.child);}
  }
  const hash=async path=>createHash('sha256').update(await readFile(new URL('../'+path,import.meta.url))).digest('hex');
@@ -109,5 +135,6 @@ try{
   sdk_sha256:Object.fromEntries(await Promise.all(['game-display.mjs','currency-display.mjs'].map(async name=>[name,await hash(cfg.sdk+'/'+name)]))),
   renderer:'actual-native-game',transport:'loopback fixture',results,commercial_invoice_eligible:false,live_deployment_tested:false,
  },null,2)+'\n');
+ console.log('XDPLAY_PROOF '+JSON.stringify(JSON.parse(await readFile(new URL('native-display-proof.json',out),'utf8'))));
  console.log('PASS: '+cfg.game+' actual native desktop/mobile V2 display, legacy compatibility and original settlement units.');
 }finally{await browser.close();}

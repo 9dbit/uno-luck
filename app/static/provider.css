@@ -1,1 +1,7 @@
 .provider-return{position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);z-index:100001;padding:6px 11px;border-radius:999px;background:#16111de8;color:#fff;font:10px monospace;text-decoration:none;max-width:130px;opacity:.85}
+
+/* A V2 currency prefix replaces the decorative coin; keep the exact value clear of the plus control. */
+html.xdplay-v2-display #wallet-open{grid-template-columns:minmax(0,1fr) auto;gap:6px!important}
+html.xdplay-v2-display #wallet-open .coin{display:none}
+html.xdplay-v2-display #wallet-open .balance-readout{width:100%;min-width:0}
+html.xdplay-v2-display #wallet-balance{width:max-content;max-width:none;overflow:visible;text-overflow:clip}
