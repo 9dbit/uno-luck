@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from weakref import WeakValueDictionary
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StrictInt
 from .agency_wallet import AgencyWallet, AgencyWalletError
@@ -23,8 +24,18 @@ from .deployment_identity import open_bound_database, public_identity, canonical
 router = APIRouter(prefix='/api/agency', tags=['Soft Tech sandbox'])
 COOKIE = 'uno_agency'
 SCHEMA_LOCK = threading.Lock()
+_lock_index = threading.Lock()
+_actor_locks = WeakValueDictionary()
 _initialized = set()
 DEADLINE = 15 * 60
+
+def actor_lock(actor):
+    with _lock_index:
+        lock = _actor_locks.get(actor)
+        if lock is None:
+            lock = threading.Lock()
+            _actor_locks[actor] = lock
+        return lock
 
 def enabled():
     return os.environ.get('AGENCY_WALLET_MODE', '') == 'sandbox'
@@ -141,7 +152,7 @@ def row_get(db, rid):
     return db.execute('SELECT * FROM agency_rounds WHERE id=?', (rid,)).fetchone()
 
 def advance(db, rid):
-    """Called with SQLite write lock, AFTER the durable intent was committed.
+    """Called with the actor lock, after the durable intent was committed.
     No response may reveal cards until reserve is confirmed. An unknown response
     leaves the same intent for retry; no local refund or second outcome exists.
     """
@@ -157,10 +168,10 @@ def advance(db, rid):
             # A definitive rejection cannot have created this identical reserve.
             # Unknown transport/5xx errors remain pending, including lost responses.
             if 400 <= exc.status < 500 and exc.status not in (408, 429):
-                db.execute("UPDATE agency_rounds SET state='failed',error_status=? WHERE id=?", (exc.status, rid))
+                db.execute("UPDATE agency_rounds SET state='failed',error_status=? WHERE id=? AND state='intent'", (exc.status, rid))
                 db.commit()
             raise HTTPException(exc.status if exc.status < 500 else 503, 'Reservasi wallet belum berhasil. Periksa saldo, sesi dan risk pool agen.') from None
-        db.execute("UPDATE agency_rounds SET central_id=?,state='reserved',picked=1 WHERE id=?", (central['id'], rid))
+        db.execute("UPDATE agency_rounds SET central_id=?,state='reserved',picked=1 WHERE id=? AND state='intent'", (central['id'], rid))
         r = row_get(db, rid)
     if r['state'] in ('reserved', 'settling') and (r['picked'] == 3 or time.time() >= r['created_at'] + DEADLINE):
         try:
@@ -189,17 +200,16 @@ def state(request, response):
     db = db_open()
     try:
         s, actor = session(db, request)
-        db.execute('BEGIN IMMEDIATE')
-        row = active(db, actor)
-        if row:
-            row = advance(db, row['id'])
-        db.commit()
-        hist = db.execute("SELECT * FROM agency_rounds WHERE actor=? AND state='settled' ORDER BY created_at DESC LIMIT 8", (actor,)).fetchall()
-        rules = orbit.public_rules() | {'coin_cap': None, 'wallet': 'soft-tech', 'abandonment_seconds': DEADLINE,
-           'note': 'Sandbox Soft Tech: satu biaya untuk tiga kartu. Ronde yang ditinggalkan diselesaikan otomatis setelah 15 menit dengan hasil tersimpan. Tidak ada refill lokal. Saldo dan batas mengikuti Soft Tech.'}
-        response.headers['Cache-Control'] = 'no-store'
-        return {'account': snapshot(db, s, actor), 'round': view_round(row) if row and row['state'] != 'settled' else None,
-                'recent': [view_round(r) for r in hist], 'rules': rules}
+        with actor_lock(actor):
+            row = active(db, actor)
+            if row:
+                row = advance(db, row['id'])
+            hist = db.execute("SELECT * FROM agency_rounds WHERE actor=? AND state='settled' ORDER BY created_at DESC LIMIT 8", (actor,)).fetchall()
+            rules = orbit.public_rules() | {'coin_cap': None, 'wallet': 'soft-tech', 'abandonment_seconds': DEADLINE,
+               'note': 'Sandbox Soft Tech: satu biaya untuk tiga kartu. Ronde yang ditinggalkan diselesaikan otomatis setelah 15 menit dengan hasil tersimpan. Tidak ada refill lokal. Saldo dan batas mengikuti Soft Tech.'}
+            response.headers['Cache-Control'] = 'no-store'
+            return {'account': snapshot(db, s, actor), 'round': view_round(row) if row and row['state'] != 'settled' else None,
+                    'recent': [view_round(r) for r in hist], 'rules': rules}
     finally:
         db.close()
 
@@ -221,51 +231,49 @@ def pick(request, response, payload):
     db = db_open()
     try:
         s, actor = session(db, request)
-        db.execute('BEGIN IMMEDIATE')
-        duplicate = db.execute('SELECT * FROM agency_requests WHERE actor=? AND request_id=?', (actor, p.request_id)).fetchone()
-        if duplicate:
-            if duplicate['stake'] != p.stake or duplicate['phase'] != p.expected_phase or (p.expected_phase > 1 and p.round_id != duplicate['round_id']):
-                raise HTTPException(409, 'Idempotency key digunakan dengan payload berbeda')
-            rid, phase = duplicate['round_id'], duplicate['phase']
-        else:
-            r = active(db, actor)
-            if r:
-                if r['state'] != 'reserved' or p.expected_phase != r['picked'] + 1 or p.round_id != r['id'] or p.stake != r['stake']:
-                    raise HTTPException(409, 'Ronde berubah. Muat ulang dan lanjutkan ronde tersimpan.')
-                rid, phase = r['id'], p.expected_phase
-                db.execute('UPDATE agency_rounds SET picked=?,state=? WHERE id=?', (phase, 'settling' if phase == 3 else 'reserved', rid))
+        with actor_lock(actor):
+            db.execute('BEGIN IMMEDIATE')
+            duplicate = db.execute('SELECT * FROM agency_requests WHERE actor=? AND request_id=?', (actor, p.request_id)).fetchone()
+            if duplicate:
+                if duplicate['stake'] != p.stake or duplicate['phase'] != p.expected_phase or (p.expected_phase > 1 and p.round_id != duplicate['round_id']):
+                    raise HTTPException(409, 'Idempotency key digunakan dengan payload berbeda')
+                rid, phase = duplicate['round_id'], duplicate['phase']
             else:
-                if p.expected_phase != 1 or p.round_id:
-                    raise HTTPException(409, 'Tidak ada ronde yang menunggu fase ini')
-                cards = orbit.choose_cards()
-                tier = orbit.classify_rank(cards)
-                combo = 'COLOR_MATCH' if tier is not None else 'NO_MATCH'
-                payout = p.stake * orbit.CELEBRATIONS[tier]['multiplier'] if tier else 0
-                rid, phase = 'uno-' + secrets.token_hex(24), 1
-                db.execute('INSERT INTO agency_rounds(id,actor,session_json,stake,cards_json,combo,tier,payout,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
-                    (rid, actor, json.dumps(s), p.stake, json.dumps(cards, separators=(',', ':')), combo, tier, payout, time.time()))
-            db.execute('INSERT INTO agency_requests VALUES(?,?,?,?,?)', (actor, p.request_id, rid, phase, p.stake))
-        # Critical boundary: record outcome and requested phase before networking.
-        db.commit()
-        db.execute('BEGIN IMMEDIATE')
-        r = advance(db, rid)
-        db.commit()
-        response.headers['Cache-Control'] = 'no-store'
-        return {'round': view_round(r, phase), 'account': snapshot(db, s, actor), 'replayed': bool(duplicate)}
+                r = active(db, actor)
+                if r:
+                    if r['state'] != 'reserved' or p.expected_phase != r['picked'] + 1 or p.round_id != r['id'] or p.stake != r['stake']:
+                        raise HTTPException(409, 'Ronde berubah. Muat ulang dan lanjutkan ronde tersimpan.')
+                    rid, phase = r['id'], p.expected_phase
+                    db.execute('UPDATE agency_rounds SET picked=?,state=? WHERE id=?', (phase, 'settling' if phase == 3 else 'reserved', rid))
+                else:
+                    if p.expected_phase != 1 or p.round_id:
+                        raise HTTPException(409, 'Tidak ada ronde yang menunggu fase ini')
+                    cards = orbit.choose_cards()
+                    tier = orbit.classify_rank(cards)
+                    combo = 'COLOR_MATCH' if tier is not None else 'NO_MATCH'
+                    payout = p.stake * orbit.CELEBRATIONS[tier]['multiplier'] if tier else 0
+                    rid, phase = 'uno-' + secrets.token_hex(24), 1
+                    db.execute('INSERT INTO agency_rounds(id,actor,session_json,stake,cards_json,combo,tier,payout,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                        (rid, actor, json.dumps(s), p.stake, json.dumps(cards, separators=(',', ':')), combo, tier, payout, time.time()))
+                db.execute('INSERT INTO agency_requests VALUES(?,?,?,?,?)', (actor, p.request_id, rid, phase, p.stake))
+            # Critical boundary: record outcome and requested phase before networking.
+            db.commit()
+            r = advance(db, rid)
+            response.headers['Cache-Control'] = 'no-store'
+            return {'round': view_round(r, phase), 'account': snapshot(db, s, actor), 'replayed': bool(duplicate)}
     finally:
         db.close()
 
 def recover_due():
-    """Single replica worker; safe with concurrent browser retries via SQLite lock."""
+    """Use the same per-player ordering as requests when resuming durable rounds."""
     if os.getenv('AGENCY_ENVIRONMENT', 'sandbox') == 'production': return
     db = db_open()
     try:
-        ids = [r['id'] for r in db.execute("SELECT id FROM agency_rounds WHERE state NOT IN ('settled','failed') AND created_at<? LIMIT 20", (time.time()-DEADLINE,))]
-        for rid in ids:
+        rows = db.execute("SELECT id,actor FROM agency_rounds WHERE state NOT IN ('settled','failed') AND created_at<? LIMIT 20", (time.time()-DEADLINE,)).fetchall()
+        for row in rows:
             try:
-                db.execute('BEGIN IMMEDIATE')
-                advance(db, rid)
-                db.commit()
+                with actor_lock(row['actor']):
+                    advance(db, row['id'])
             except Exception:
                 if db.in_transaction:
                     db.rollback()
