@@ -2,8 +2,8 @@
 (() => {
  const original=window.fetch.bind(window),pendingKey='softtech_uno_launch',sessionKey='xdplay:uno-luck:session-id';
  let sessionId=sessionStorage.getItem(sessionKey)||'';sessionStorage.removeItem(pendingKey);
- const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('softtech_launch');
- if(launch){sessionId='';sessionStorage.removeItem(sessionKey);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
+ const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('xdplay_launch')||params.get('softtech_launch');
+ if(launch){sessionId='';sessionStorage.removeItem(sessionKey);params.delete('xdplay_launch');params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
  let phase=1,roundId=null,display=null,bindDisplay=null;
 
  let walletFitInstalled=false,walletFitQueued=false;
