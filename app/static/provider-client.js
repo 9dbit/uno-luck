@@ -1,8 +1,8 @@
 "use strict";
 (() => {
  const original=window.fetch.bind(window),pendingKey='softtech_uno_launch';
- const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('softtech_launch');
- if(launch){sessionStorage.setItem(pendingKey,launch);params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
+ const params=new URLSearchParams(location.hash.slice(1)),launch=params.get('xdplay_launch')||params.get('softtech_launch');
+ if(launch){sessionStorage.setItem(pendingKey,launch);params.delete('xdplay_launch');params.delete('softtech_launch');history.replaceState(null,'',location.pathname+location.search+(params.size?'#'+params:''));localStorage.removeItem('uno_orbit_pending_v08');}
  let phase=1,roundId=null;
  const ready=(async()=>{
   const token=sessionStorage.getItem(pendingKey);
